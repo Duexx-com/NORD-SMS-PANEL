@@ -19,8 +19,9 @@ if FIREBASE_JSON_STR and not firebase_admin._apps:
 
 app = FastAPI()
 
-ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@voltx.com")
-ADMIN_PASS = os.environ.get("ADMIN_PASS", "admin123")
+# DEFAULT ADMIN CREDENTIALS (NORD SMS)
+ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@nordsms.com")
+ADMIN_PASS = os.environ.get("ADMIN_PASS", "mithun1@")
 
 # ================= UTILS =================
 def hash_pw(pw: str) -> str:
@@ -73,8 +74,8 @@ def layout(content: str, active: str):
         <a href="/withdrawals" class="nav-item {'active' if active=='wds' else ''}">Withdrawals</a>
         <a href="/logout" class="nav-item" style="color: #ef4444; margin-top: 20px;">Logout</a>
     """
-    return f"""<!DOCTYPE html><html><head><title>Admin - VoltxSMS</title><meta name="viewport" content="width=device-width, initial-scale=1">{BASE_CSS}</head>
-    <body><div class="sidebar"><h2><span>V</span> VOLTX SMS.</h2>{nav}</div>
+    return f"""<!DOCTYPE html><html><head><title>Admin - NORD SMS</title><meta name="viewport" content="width=device-width, initial-scale=1">{BASE_CSS}</head>
+    <body><div class="sidebar"><h2><span>N</span> NORD SMS.</h2>{nav}</div>
     <div class="main-content">{content}</div></body></html>"""
 
 def check_admin(request: Request):
@@ -82,6 +83,10 @@ def check_admin(request: Request):
         raise HTTPException(status_code=302, headers={"Location": "/login"})
 
 # ================= ROUTES =================
+@app.get("/health")
+async def health_check():
+    return {"status": "ok"}
+
 @app.get("/login", response_class=HTMLResponse)
 async def login_page():
     return f"<html><head>{BASE_CSS}</head><body style='display:flex;justify-content:center;align-items:center;height:100vh;'><div class='card' style='width:350px;'><h3>Admin Login</h3><form method='POST' action='/login'><input type='email' name='email' class='input' placeholder='Email' required><input type='password' name='password' class='input' placeholder='Password' required><button type='submit' class='btn' style='width:100%;'>Sign In</button></form></div></body></html>"
