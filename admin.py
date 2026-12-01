@@ -12,14 +12,17 @@ from firebase_admin import credentials, db
 FIREBASE_JSON_STR = os.environ.get("FIREBASE_JSON")
 FIREBASE_DB_URL = os.environ.get("FIREBASE_DB_URL")
 
-if FIREBASE_JSON_STR and not firebase_admin._apps:
-    cred_dict = json.loads(FIREBASE_JSON_STR)
-    cred = credentials.Certificate(cred_dict)
-    firebase_admin.initialize_app(cred, {'databaseURL': FIREBASE_DB_URL})
+try:
+    if FIREBASE_JSON_STR and not firebase_admin._apps:
+        cred_dict = json.loads(FIREBASE_JSON_STR)
+        cred = credentials.Certificate(cred_dict)
+        firebase_admin.initialize_app(cred, {'databaseURL': FIREBASE_DB_URL})
+except Exception as e:
+    print(f"🔥 FIREBASE INIT ERROR: {e}")
 
 app = FastAPI()
 
-# DEFAULT ADMIN CREDENTIALS (NORD SMS)
+# NORD SMS Default Admin Credentials
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@nordsms.com")
 ADMIN_PASS = os.environ.get("ADMIN_PASS", "mithun1@")
 
@@ -28,15 +31,21 @@ def hash_pw(pw: str) -> str:
     return hashlib.sha256(pw.encode()).hexdigest()
 
 def get_setting(key: str, default=None):
-    val = db.reference(f"settings/{key}").get()
-    return val if val is not None else default
+    try:
+        val = db.reference(f"settings/{key}").get()
+        return val if val is not None else default
+    except Exception:
+        return default
 
 def set_setting(key: str, val):
     db.reference(f"settings/{key}").set(val)
 
 def get_user_by_api_key(api_key: str):
-    users = db.reference("users").order_by_child("api_key").equal_to(api_key).get()
-    return list(users.values())[0] if users else None
+    try:
+        users = db.reference("users").order_by_child("api_key").equal_to(api_key).get()
+        return list(users.values())[0] if users else None
+    except Exception:
+        return None
 
 BASE_CSS = """
 <style>
@@ -63,6 +72,7 @@ BASE_CSS = """
     .badge { padding: 4px 8px; border-radius: 20px; font-size: 12px; font-weight: 600; }
     .badge-success { background: #d1fae5; color: #065f46; }
     .badge-warning { background: #fef3c7; color: #92400e; }
+    .error-box { background: #fee2e2; color: #991b1b; padding: 15px; border-radius: 8px; border: 1px solid #f87171; margin-bottom: 20px; font-family: monospace; }
 </style>
 """
 
@@ -110,15 +120,19 @@ async def dashboard(request: Request):
     try: check_admin(request)
     except HTTPException as e: return RedirectResponse(url="/login")
     
-    users = db.reference("users").get() or {}
-    pending_wd = db.reference("withdrawals").order_by_child("status").equal_to("pending").get() or {}
-    
-    content = f"""
-    <h1>Admin Dashboard</h1>
-    <div class="grid">
-        <div class="card"><div class="stat-label">Total Users</div><div class="stat-value">{len(users)}</div></div>
-        <div class="card"><div class="stat-label">Pending Withdrawals</div><div class="stat-value">{len(pending_wd)}</div></div>
-    </div>"""
+    try:
+        users = db.reference("users").get() or {}
+        # Using order_by_child, this works now because you added .indexOn in Firebase Rules
+        pending_wd = db.reference("withdrawals").order_by_child("status").equal_to("pending").get() or {}
+        
+        content = f"""
+        <h1>Admin Dashboard</h1>
+        <div class="grid">
+            <div class="card"><div class="stat-label">Total Users</div><div class="stat-value">{len(users)}</div></div>
+            <div class="card"><div class="stat-label">Pending Withdrawals</div><div class="stat-value">{len(pending_wd)}</div></div>
+        </div>"""
+    except Exception as e:
+        content = f"<h1>Admin Dashboard</h1><div class='error-box'><strong>Firebase Error:</strong><br><br>{str(e)}</div>"
     return layout(content, "dash")
 
 @app.get("/users", response_class=HTMLResponse)
@@ -126,33 +140,41 @@ async def users_page(request: Request):
     try: check_admin(request)
     except HTTPException as e: return RedirectResponse(url="/login")
     
-    users = db.reference("users").get() or {}
-    rows = "".join([f"<tr><td>{u.get('email')}</td><td><code>{u.get('api_key')}</code></td><td>${u.get('balance',0):.2f}</td><td><span class='badge badge-success'>Active</span></td></tr>" for u in users.values()])
-    
-    content = f"""
-    <h1>Manage Users</h1>
-    <div class="card">
-        <h3>Create New User</h3>
-        <form method="POST" action="/users/create">
-            <div class="grid">
-                <input type="email" name="email" class="input" placeholder="Email" required>
-                <input type="text" name="password" class="input" placeholder="Password" required>
-                <input type="text" name="api_key" class="input" placeholder="User API Key" required>
-            </div>
-            <button type="submit" class="btn">Create User</button>
-        </form>
-    </div>
-    <div class="card">
-        <table><tr><th>Email</th><th>API Key</th><th>Balance</th><th>Status</th></tr>{rows}</table>
-    </div>"""
+    try:
+        users = db.reference("users").get() or {}
+        rows = ""
+        for u in users.values():
+            rows += f"<tr><td>{u.get('email', '-')}</td><td><code>{u.get('api_key', '-')}</code></td><td>${u.get('balance', 0.0):.2f}</td><td><span class='badge badge-success'>{u.get('status', 'active')}</span></td></tr>"
+        
+        content = f"""
+        <h1>Manage Users</h1>
+        <div class="card">
+            <h3>Create New User</h3>
+            <form method="POST" action="/users/create">
+                <div class="grid">
+                    <input type="email" name="email" class="input" placeholder="Email" required>
+                    <input type="text" name="password" class="input" placeholder="Password" required>
+                    <input type="text" name="api_key" class="input" placeholder="User API Key" required>
+                </div>
+                <button type="submit" class="btn">Create User</button>
+            </form>
+        </div>
+        <div class="card">
+            <table><tr><th>Email</th><th>API Key</th><th>Balance</th><th>Status</th></tr>{rows}</table>
+        </div>"""
+    except Exception as e:
+        content = f"<h1>Manage Users</h1><div class='error-box'><strong>Firebase Error:</strong><br><br>{str(e)}</div>"
     return layout(content, "users")
 
 @app.post("/users/create")
 async def create_user(email: str = Form(...), password: str = Form(...), api_key: str = Form(...)):
     if get_user_by_api_key(api_key):
         return RedirectResponse(url="/users?error=exists", status_code=302)
-    uid = str(uuid.uuid4())[:8]
-    db.reference(f"users/{uid}").set({"email": email, "password": hash_pw(password), "api_key": api_key, "balance": 0.0, "status": "active", "joined": time.time()})
+    try:
+        uid = str(uuid.uuid4())[:8]
+        db.reference(f"users/{uid}").set({"email": email, "password": hash_pw(password), "api_key": api_key, "balance": 0.0, "status": "active", "joined": time.time()})
+    except Exception as e:
+        print(f"Create user failed: {e}")
     return RedirectResponse(url="/users", status_code=302)
 
 @app.get("/settings", response_class=HTMLResponse)
@@ -175,8 +197,11 @@ async def settings_page(request: Request):
 
 @app.post("/settings")
 async def settings_post(master_url: str = Form(...), master_key: str = Form(...)):
-    set_setting("master_api_url", master_url)
-    set_setting("master_api_key", master_key)
+    try:
+        set_setting("master_api_url", master_url)
+        set_setting("master_api_key", master_key)
+    except Exception as e:
+        print(f"Settings save failed: {e}")
     return RedirectResponse(url="/settings", status_code=302)
 
 @app.get("/withdrawals", response_class=HTMLResponse)
@@ -184,17 +209,23 @@ async def withdrawals_page(request: Request):
     try: check_admin(request)
     except HTTPException as e: return RedirectResponse(url="/login")
     
-    wds = db.reference("withdrawals").get() or {}
-    rows = ""
-    for wid, w in wds.items():
-        st_class = "badge-warning" if w.get('status') == 'pending' else "badge-success"
-        act = f"<a href='/withdrawals/approve/{wid}' class='btn' style='padding:5px 10px;'>Approve</a>" if w.get('status') == 'pending' else "Done"
-        rows += f"<tr><td>{w.get('email')}</td><td>${w.get('amount'):.2f}</td><td>{w.get('wallet')}</td><td><span class='badge {st_class}'>{w.get('status')}</span></td><td>{act}</td></tr>"
-        
-    content = f"<h1>Withdrawals</h1><div class='card'><table><tr><th>User</th><th>Amount</th><th>Wallet</th><th>Status</th><th>Action</th></tr>{rows}</table></div>"
+    try:
+        wds = db.reference("withdrawals").get() or {}
+        rows = ""
+        for wid, w in wds.items():
+            st_class = "badge-warning" if w.get('status') == 'pending' else "badge-success"
+            act = f"<a href='/withdrawals/approve/{wid}' class='btn' style='padding:5px 10px;'>Approve</a>" if w.get('status') == 'pending' else "Done"
+            rows += f"<tr><td>{w.get('email', '-')}</td><td>${w.get('amount', 0):.2f}</td><td>{w.get('wallet', '-')}</td><td><span class='badge {st_class}'>{w.get('status', '-')}</span></td><td>{act}</td></tr>"
+            
+        content = f"<h1>Withdrawals</h1><div class='card'><table><tr><th>User</th><th>Amount</th><th>Wallet</th><th>Status</th><th>Action</th></tr>{rows}</table></div>"
+    except Exception as e:
+        content = f"<h1>Withdrawals</h1><div class='error-box'><strong>Firebase Error:</strong><br><br>{str(e)}</div>"
     return layout(content, "wds")
 
 @app.get("/withdrawals/approve/{wid}")
 async def approve_wd(wid: str):
-    db.reference(f"withdrawals/{wid}/status").set("paid")
+    try:
+        db.reference(f"withdrawals/{wid}/status").set("paid")
+    except Exception:
+        pass
     return RedirectResponse(url="/withdrawals", status_code=302)
